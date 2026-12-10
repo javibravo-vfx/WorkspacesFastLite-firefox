@@ -1,0 +1,75 @@
+:root {
+  --bg: #1b1d21;
+  --row: #23262b;
+  --row-hover: #2b2f35;
+  --line: #33373e;
+  --text: #e6e6e6;
+  --dim: #8b9099;
+  --gold: #F4C443;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  width: 280px;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.3 "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+}
+header {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding: 10px 12px 6px;
+}
+.title { font-weight: 600; letter-spacing: .02em; }
+.hint { color: var(--dim); font-size: 10.5px; }
+
+ul { list-style: none; margin: 0; padding: 2px 6px; max-height: 420px; overflow-y: auto; }
+li {
+  display: flex; align-items: center; gap: 8px;
+  height: 32px; padding: 0 6px 0 8px; margin: 1px 0;
+  border-radius: 6px; cursor: pointer;
+  border: 1px solid transparent;
+}
+li:hover { background: var(--row-hover); }
+li.sel { background: var(--row); border-color: var(--line); }
+li.active .name { font-weight: 600; }
+li.active::before {
+  content: ""; width: 3px; height: 16px; border-radius: 2px;
+  background: var(--c); margin-left: -6px;
+}
+.num { width: 12px; color: var(--dim); font-size: 11px; text-align: right; }
+.dot {
+  width: 12px; height: 12px; border-radius: 50%; border: 0; padding: 0;
+  background: var(--c); cursor: pointer; flex: none;
+}
+.name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { color: var(--dim); font-size: 11px; min-width: 18px; text-align: right; }
+.act {
+  visibility: hidden; border: 0; background: none; color: var(--dim);
+  width: 20px; height: 20px; border-radius: 4px; cursor: pointer; font-size: 13px; padding: 0;
+}
+li:hover .act, li.sel .act { visibility: visible; }
+.act:hover { background: var(--line); color: var(--text); }
+.act.del:hover { color: #ff6b6b; }
+
+li input, .new input {
+  flex: 1; min-width: 0; height: 24px;
+  background: #121417; color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 6px;
+  font: inherit; outline: none;
+}
+li input:focus, .new input:focus { border-color: var(--gold); }
+
+li.confirm { background: #3a2226; border-color: #5c2b31; cursor: default; }
+li.confirm .msg { flex: 1; font-size: 12px; }
+li.confirm button {
+  border: 0; border-radius: 4px; padding: 3px 8px; cursor: pointer; font: inherit; font-size: 12px;
+}
+li.confirm .yes { background: #d9534f; color: #fff; }
+li.confirm .no { background: var(--line); color: var(--text); }
+
+.new {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px 10px; border-top: 1px solid var(--line); margin-top: 4px;
+}
+.plus { color: var(--gold); font-size: 16px; width: 12px; text-align: center; }

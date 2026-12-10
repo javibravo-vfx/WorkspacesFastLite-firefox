@@ -1,0 +1,72 @@
+name: Build & Release
+
+# En cada push a main: prueba, valida y arma el .xpi.
+# Si la versión de extension/manifest.json todavía no tiene release y están los secrets de AMO
+# (AMO_JWT_ISSUER / AMO_JWT_SECRET), lo firma con Mozilla (canal unlisted, no se publica en la tienda)
+# y crea la release vX.Y.Z con el .xpi firmado.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Tests
+        run: node test/sim.test.js
+
+      - name: Lint
+        run: npx --yes web-ext@10.9.0 lint -s extension --warnings-as-errors
+
+      - name: Version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(jq -r .version extension/manifest.json)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build (sin firmar)
+        run: |
+          npx --yes web-ext@10.9.0 build -s extension -a dist --overwrite-dest
+          mv dist/*.zip "dist/Workspaces-Lite-Fast-${{ steps.v.outputs.version }}-unsigned.xpi"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Workspaces-Lite-Fast-${{ steps.v.outputs.version }}-unsigned
+          path: dist/*.xpi
+
+      - name: Firmar con Mozilla y publicar release
+        if: steps.v.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          V=${{ steps.v.outputs.version }}
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::Sin secrets de AMO: no se firma ni se publica release (queda el .xpi sin firmar como artifact)."
+            exit 0
+          fi
+          npx --yes web-ext@10.9.0 sign -s extension -a signed --channel unlisted \
+            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+          mv signed/*.xpi "signed/Workspaces-Lite-Fast-$V.xpi"
+          gh release create "v$V" "signed/Workspaces-Lite-Fast-$V.xpi" \
+            --title "Workspaces Lite Fast $V" \
+            --notes "Instalar: arrastrá el .xpi a Firefox (firmado por Mozilla)."

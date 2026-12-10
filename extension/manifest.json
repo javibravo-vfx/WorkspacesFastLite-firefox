@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Workspaces Lite Fast",
+  "short_name": "Workspaces",
+  "version": "0.1.0",
+  "description": "Workspaces de pestañas: cambiá entre sets de pestañas al instante. Las pestañas de los otros workspaces se ocultan, nunca se cierran.",
+  "author": "Javi Bravo",
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  },
+  "permissions": ["tabs", "tabHide", "sessions", "storage", "menus"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "action": {
+    "default_title": "Workspaces",
+    "default_popup": "popup.html",
+    "default_icon": "icons/icon.svg"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+W" },
+      "description": "Abrir la lista de workspaces"
+    },
+    "next-workspace": {
+      "suggested_key": { "default": "Alt+PageDown" },
+      "description": "Siguiente workspace"
+    },
+    "prev-workspace": {
+      "suggested_key": { "default": "Alt+PageUp" },
+      "description": "Workspace anterior"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "workspaces-lite-fast@javibravo-vfx",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  }
+}
