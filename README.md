@@ -1,47 +1,55 @@
 # Workspaces Lite Fast (Firefox)
 
-Workspaces de pestañas para Firefox. Solo eso: cambiar entre sets de pestañas al instante.
+Tab workspaces for Firefox. Just that: switch between sets of tabs instantly.
 
-Las pestañas de los otros workspaces se **ocultan, nunca se cierran**, así que cambiar es instantáneo y no recarga nada.
+Tabs from other workspaces are **hidden, never closed**, so switching is instant and nothing reloads.
 
-## Uso
+## Usage
 
 | | |
 |---|---|
-| **Alt+W** | Abre la lista de workspaces |
-| **1–9** / **↑↓ + Enter** | Cambiar de workspace |
-| Escribir + **Enter** | Crear un workspace nuevo |
-| **F2** o doble clic | Renombrar |
-| **Supr** | Borrar (pide confirmación: cierra sus pestañas) |
-| **Alt+↑↓** | Reordenar |
-| Clic en el punto | Cambiar color |
-| **Alt+PageDown / Alt+PageUp** | Siguiente / anterior sin abrir la lista |
+| **Alt+W** | Open the workspace list |
+| **1–9** / **↑↓ + Enter** | Switch workspace |
+| Type + **Enter** | New empty workspace |
+| Type + **Shift+Enter** | New workspace from the visible tabs (they move into it) |
+| **Right-click** a workspace | Switch, rename, duplicate, color, move up/down, delete |
+| **F2** / double-click | Rename |
+| **Ctrl+D** | Duplicate (copies its tabs, unloaded until you click them) |
+| **Alt+↑↓** | Reorder |
+| **Del** | Delete (asks first: closes its tabs) |
+| **Alt+PageDown / Alt+PageUp** | Next / previous workspace without opening the list |
 
-- Clic derecho en una pestaña → **Mover a workspace**.
-- Las pestañas fijadas se ven en todos los workspaces.
-- Cada ventana puede estar en un workspace distinto.
-- Sobrevive a reinicios de Firefox (usa la sesión de Firefox, no hay servidores ni datos afuera).
-- Los atajos se cambian en `about:addons` → ⚙ → Administrar atajos de extensiones.
+- Right-click a tab → **Move to workspace**.
+- Pinned tabs are shown in every workspace.
+- Each window can be on a different workspace.
+- Survives Firefox restarts (uses Firefox's own session data; no servers, no data leaves the browser).
+- Shortcuts can be changed in `about:addons` → ⚙ → Manage Extension Shortcuts.
 
-La primera vez que oculta pestañas, Firefox pregunta qué hacer: elegí **Mantener pestañas ocultas**.
+The first time tabs are hidden, Firefox asks what to do: choose **Keep Tabs Hidden**.
 
-## Instalar
+## Memory
 
-Bajá el `.xpi` de [Releases](../../releases) y arrastralo a Firefox (requiere Firefox 142+).
+Hidden workspaces stay loaded for a while so jumping back and forth is instant. After that their tabs are unloaded: they keep their title and icon but use no memory. When you come back, the active tab loads right away and the rest load when you click them. Tabs playing audio are never unloaded.
 
-Para probar una versión sin firmar: `about:debugging` → Este Firefox → Cargar complemento temporal… (se borra al cerrar Firefox).
+The delay is set at the bottom of the popup: right away, 5, 10 (default), 30 or 60 minutes, or never.
 
-## Desarrollo
+## Install
+
+Download the `.xpi` from [Releases](../../releases) and drag it onto Firefox (Firefox 142+).
+
+To try an unsigned build: `about:debugging` → This Firefox → Load Temporary Add-on… (removed when Firefox closes).
+
+## Development
 
 ```
-extension/   código de la extensión (Manifest V3)
-test/        prueba de la lógica con la API de Firefox simulada
+extension/   extension source (Manifest V3)
+test/        logic test against a simulated Firefox API
 ```
 
 ```
 node test/sim.test.js
 npx web-ext lint -s extension
-npx web-ext run -s extension      # abre Firefox con la extensión cargada
+npx web-ext run -s extension      # opens Firefox with the extension loaded
 ```
 
-Cada push a `main` corre tests + lint y arma el `.xpi`. Si la versión de `extension/manifest.json` no tiene release todavía y el repo tiene los secrets `AMO_JWT_ISSUER` y `AMO_JWT_SECRET` (API keys de addons.mozilla.org), GitHub Actions lo firma con Mozilla (canal unlisted, no aparece en la tienda) y publica la release.
+Every push to `main` runs tests + lint and builds the `.xpi`. If the version in `extension/manifest.json` has no release yet and the repo has the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (addons.mozilla.org API keys), GitHub Actions gets it signed by Mozilla (unlisted channel, not listed in the store) and publishes the release.

@@ -7,6 +7,8 @@
 const api = globalThis.browser;
 const PALETTE = ['#16C8EC', '#F4C443', '#7BD88F', '#FF7AA2', '#B48EF7', '#FF9F43', '#5AA9FF', '#9AA0A6'];
 const MENU_PARENT = 'wlf-move';
+const UNLOAD_ALARM = 'wlf-unload';
+const DEFAULT_UNLOAD_MIN = 10;   // minutos que un workspace oculto queda en memoria (-1 = nunca liberar)
 
 // Todas las operaciones van en fila para que no se pisen (cambios rápidos, eventos en cadena).
 let chain = Promise.resolve();
@@ -23,7 +25,7 @@ const uid = () => 'ws-' + Date.now().toString(36) + Math.random().toString(36).s
 async function loadState() {
   const { workspaces, lastWs } = await api.storage.local.get(['workspaces', 'lastWs']);
   if (Array.isArray(workspaces) && workspaces.length) return { workspaces, lastWs };
-  const ws = [{ id: uid(), name: 'Principal', color: PALETTE[0] }];
+  const ws = [{ id: uid(), name: 'Main', color: PALETTE[0] }];
   await api.storage.local.set({ workspaces: ws, lastWs: ws[0].id });
   return { workspaces: ws, lastWs: ws[0].id };
 }
@@ -86,7 +88,36 @@ async function applyWindow(windowId, state) {
   const toHide = others.filter(t => !t.hidden && t.id !== current.id).map(t => t.id);
   if (toShow.length) await api.tabs.show(toShow);
   if (toHide.length) await api.tabs.hide(toHide);
+  await Promise.all(toShow.map(id => api.sessions.removeTabValue(id, 'hiddenAt').catch(() => {})));
+  const now = Date.now();
+  await Promise.all(toHide.map(id => api.sessions.setTabValue(id, 'hiddenAt', now).catch(() => {})));
+  if (toHide.length && await getUnloadMin() === 0) await unloadHidden();
   await updateBadge(windowId, state, active);
+}
+
+// ---------- memoria: liberar pestañas ocultas ----------
+// Las pestañas de workspaces que no usás se descargan (tabs.discard) pasado un rato:
+// siguen en el workspace con título e ícono, pero no ocupan memoria. Al volver, la pestaña
+// activa carga al toque y el resto carga cuando le hacés clic.
+
+async function getUnloadMin() {
+  const { unloadAfterMin } = await api.storage.local.get(['unloadAfterMin']);
+  return Number.isFinite(unloadAfterMin) ? unloadAfterMin : DEFAULT_UNLOAD_MIN;
+}
+
+async function unloadHidden() {
+  const min = await getUnloadMin();
+  if (min < 0) return;
+  const tabs = await api.tabs.query({ hidden: true, discarded: false });
+  const now = Date.now();
+  const ids = [];
+  for (const t of tabs) {
+    if (t.audible || t.active) continue;            // no cortar algo que está sonando
+    const at = await api.sessions.getTabValue(t.id, 'hiddenAt');
+    if (!at) { await api.sessions.setTabValue(t.id, 'hiddenAt', now); if (min > 0) continue; }
+    if (min === 0 || now - (at || now) >= min * 60000) ids.push(t.id);
+  }
+  if (ids.length) await api.tabs.discard(ids).catch(e => console.warn('[Workspaces] discard', e));
 }
 
 async function switchTo(windowId, wsId) {
@@ -131,7 +162,7 @@ async function updateAllBadges(state) {
 
 async function rebuildMenus(state) {
   await api.menus.removeAll();
-  api.menus.create({ id: MENU_PARENT, title: 'Mover a workspace', contexts: ['tab'] });
+  api.menus.create({ id: MENU_PARENT, title: 'Move to workspace', contexts: ['tab'] });
   for (const w of state.workspaces) {
     api.menus.create({ id: 'wlf-to-' + w.id, parentId: MENU_PARENT, title: w.name, contexts: ['tab'] });
   }
@@ -167,7 +198,25 @@ async function getState(windowId) {
       if (t.windowId === windowId) here[tg] = (here[tg] || 0) + 1;
     }
   });
-  return { workspaces: state.workspaces, active, counts: here, totals: counts };
+  const visible = (await api.tabs.query({ windowId })).filter(t => !t.hidden && !t.pinned).length;
+  return { workspaces: state.workspaces, active, counts: here, totals: counts, visible, unloadAfterMin: await getUnloadMin() };
+}
+
+// Workspace nuevo con las pestañas visibles en este momento (las fijadas quedan fijadas).
+async function createFromVisible(windowId, name) {
+  const state = await loadState();
+  const active = await winWs(windowId, state);
+  const items = await taggedTabs(windowId, state, active);
+  const visible = items.filter(i => i.ws === active && !i.tab.hidden).map(i => i.tab);
+  const used = new Set(state.workspaces.map(w => w.color));
+  const color = PALETTE.find(c => !used.has(c)) || PALETTE[state.workspaces.length % PALETTE.length];
+  const ws = { id: uid(), name: (name || '').trim() || `Workspace ${state.workspaces.length + 1}`, color };
+  state.workspaces.push(ws);
+  await saveWorkspaces(state.workspaces);
+  for (const t of visible) await setTag(t.id, ws.id);
+  await rebuildMenus(state);
+  await switchTo(windowId, ws.id);
+  return ws;
 }
 
 async function createWs(windowId, name) {
@@ -180,6 +229,49 @@ async function createWs(windowId, name) {
   await rebuildMenus(state);
   await switchTo(windowId, ws.id);
   return ws;
+}
+
+// Duplica un workspace: copia sus pestañas (descargadas, no cargan hasta que les hacés clic).
+async function duplicateWs(windowId, wsId) {
+  const state = await loadState();
+  const i = state.workspaces.findIndex(w => w.id === wsId);
+  if (i < 0) return;
+  const src = state.workspaces[i];
+  const used = new Set(state.workspaces.map(w => w.color));
+  const color = PALETTE.find(c => !used.has(c)) || src.color;
+  const ws = { id: uid(), name: `${src.name} copy`, color };
+  state.workspaces.splice(i + 1, 0, ws);
+  await saveWorkspaces(state.workspaces);
+
+  const all = (await api.tabs.query({})).filter(t => !t.pinned);
+  const tags = await Promise.all(all.map(t => tagOf(t.id)));
+  const srcTabs = all.filter((t, k) => tags[k] === wsId)
+    .sort((a, b) => (a.windowId - b.windowId) || (a.index - b.index));
+  for (const t of srcTabs) {
+    const url = t.url || '';
+    const web = /^(https?|ftp):/i.test(url);
+    const props = { windowId, active: false };
+    if (web) Object.assign(props, { url, discarded: true, title: t.title });
+    else if (url && !/^about:(newtab|home|blank)/i.test(url)) props.url = url;
+    try {
+      const nt = await api.tabs.create(props);
+      await setTag(nt.id, ws.id);
+    } catch (e) {
+      try { const nt = await api.tabs.create({ windowId, active: false }); await setTag(nt.id, ws.id); } catch {}
+    }
+  }
+  await rebuildMenus(state);
+  await applyWindow(windowId, state);
+  return ws;
+}
+
+async function setColor(wsId, color) {
+  const state = await loadState();
+  const ws = state.workspaces.find(w => w.id === wsId);
+  if (!ws || !PALETTE.includes(color)) return;
+  ws.color = color;
+  await saveWorkspaces(state.workspaces);
+  await updateAllBadges(state);
 }
 
 async function renameWs(wsId, name) {
@@ -239,11 +331,14 @@ async function deleteWs(wsId) {
 
 async function initAll() {
   const state = await loadState();
+  api.alarms.create(UNLOAD_ALARM, { periodInMinutes: 1 });
   await rebuildMenus(state);
   for (const w of await normalWindows()) await applyWindow(w.id, state);
 }
 
 // ---------- eventos (registrados arriba de todo, background no persistente) ----------
+
+api.alarms.onAlarm.addListener(a => { if (a.name === UNLOAD_ALARM) queue(unloadHidden); });
 
 api.runtime.onInstalled.addListener(() => queue(initAll));
 api.runtime.onStartup.addListener(() => queue(initAll));
@@ -324,8 +419,12 @@ api.runtime.onMessage.addListener(msg => {
   switch (msg && msg.type) {
     case 'getState': return queue(() => getState(msg.windowId));
     case 'switch': return queue(() => switchTo(msg.windowId, msg.wsId));
-    case 'create': return queue(() => createWs(msg.windowId, msg.name));
+    case 'create': return queue(() => msg.fromVisible ? createFromVisible(msg.windowId, msg.name) : createWs(msg.windowId, msg.name));
+    case 'setUnload': return queue(async () => { await api.storage.local.set({ unloadAfterMin: msg.min }); await unloadHidden(); });
     case 'rename': return queue(() => renameWs(msg.wsId, msg.name));
+    case 'duplicate': return queue(() => duplicateWs(msg.windowId, msg.wsId));
+    case 'setColor': return queue(() => setColor(msg.wsId, msg.color));
+    case 'palette': return Promise.resolve(PALETTE);
     case 'recolor': return queue(() => recolorWs(msg.wsId));
     case 'move': return queue(() => moveWs(msg.wsId, msg.dir));
     case 'delete': return queue(() => deleteWs(msg.wsId));

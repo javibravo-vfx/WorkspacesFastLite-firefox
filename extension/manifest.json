@@ -2,14 +2,14 @@
   "manifest_version": 3,
   "name": "Workspaces Lite Fast",
   "short_name": "Workspaces",
-  "version": "0.1.0",
-  "description": "Workspaces de pestañas: cambiá entre sets de pestañas al instante. Las pestañas de los otros workspaces se ocultan, nunca se cierran.",
+  "version": "0.2.0",
+  "description": "Tab workspaces: switch between sets of tabs instantly. Tabs from other workspaces are hidden, never closed.",
   "author": "Javi Bravo",
   "icons": {
     "48": "icons/icon.svg",
     "96": "icons/icon.svg"
   },
-  "permissions": ["tabs", "tabHide", "sessions", "storage", "menus"],
+  "permissions": ["tabs", "tabHide", "sessions", "storage", "menus", "alarms"],
   "background": {
     "scripts": ["background.js"]
   },
@@ -21,15 +21,15 @@
   "commands": {
     "_execute_action": {
       "suggested_key": { "default": "Alt+W" },
-      "description": "Abrir la lista de workspaces"
+      "description": "Open the workspace list"
     },
     "next-workspace": {
       "suggested_key": { "default": "Alt+PageDown" },
-      "description": "Siguiente workspace"
+      "description": "Next workspace"
     },
     "prev-workspace": {
       "suggested_key": { "default": "Alt+PageUp" },
-      "description": "Workspace anterior"
+      "description": "Previous workspace"
     }
   },
   "browser_specific_settings": {
