@@ -1,16 +1,28 @@
+// Workspaces Lite Fast — UI shared by the toolbar popup, the side panel and the backup page.
 const api = globalThis.browser;
+
+// popup: toolbar popup (closes after switching) · sidebar: side panel (stays open, live) · page: tab (backup import)
+const MODE = document.body.classList.contains('sidebar') ? 'sidebar' : (location.hash === '#page' ? 'page' : 'popup');
+document.body.classList.add('mode-' + MODE);
+
 const list = document.getElementById('list');
 const newInput = document.getElementById('new');
 const fromTabs = document.getElementById('fromTabs');
 const unloadSel = document.getElementById('unload');
 const ctx = document.getElementById('ctx');
+const mainView = document.getElementById('mainView');
+const settingsView = document.getElementById('settingsView');
+const fileInput = document.getElementById('importFile');
+const backupMsg = document.getElementById('backupMsg');
 
+let commands = {};
 let windowId = null;
 let state = null;
 let palette = [];
 let sel = 0;
-let editing = null;     // id of the workspace being renamed
-let confirming = null;  // id of the workspace about to be deleted
+let editing = null;      // id of the workspace being renamed
+let confirming = null;   // { id, kind: 'delete' | 'close' }
+let moveMenuFor = null;  // id of the workspace whose "Move all tabs to" list is open
 
 const send = msg => api.runtime.sendMessage(msg);
 
@@ -21,6 +33,8 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
+const done = () => { if (MODE === 'popup') window.close(); else refresh(false); };
+
 async function refresh(keepSel = true) {
   state = await send({ type: 'getState', windowId });
   if (!keepSel) sel = Math.max(0, state.workspaces.findIndex(w => w.id === state.active));
@@ -28,7 +42,10 @@ async function refresh(keepSel = true) {
   render();
 }
 
+// ---------- list ----------
+
 function render() {
+  if (ctx.parentElement !== document.body) { ctx.hidden = true; document.body.append(ctx); list.classList.remove('menuopen'); }
   list.replaceChildren();
   document.getElementById('nVisible').textContent = String(state.visible);
   fromTabs.disabled = !state.visible;
@@ -40,20 +57,23 @@ function render() {
     if (ws.id === state.active) li.classList.add('active');
     if (i === sel) li.classList.add('sel');
 
-    if (confirming === ws.id) {
+    if (confirming && confirming.id === ws.id) {
       const n = state.totals[ws.id] || 0;
+      const tabsTxt = `${n} tab${n === 1 ? '' : 's'}`;
+      const del = confirming.kind === 'delete';
       li.classList.add('confirm');
       li.append(
-        el('span', { className: 'msg', textContent: `Delete “${ws.name}” and close ${n} tab${n === 1 ? '' : 's'}?` }),
-        el('button', { className: 'yes', textContent: 'Delete', onclick: e => { e.stopPropagation(); doDelete(ws.id); } }),
+        el('span', { className: 'msg', textContent: del ? `Delete “${ws.name}” and close ${tabsTxt}?` : `Close the ${tabsTxt} of “${ws.name}”?` }),
+        el('button', { className: 'yes', textContent: del ? 'Delete' : 'Close', onclick: e => { e.stopPropagation(); doConfirm(); } }),
         el('button', { className: 'no', textContent: 'No', onclick: e => { e.stopPropagation(); confirming = null; render(); } })
       );
       list.append(li);
       return;
     }
 
-    const dot = el('button', { className: 'dot', title: 'Change color' });
-    dot.onclick = async e => { e.stopPropagation(); await send({ type: 'recolor', wsId: ws.id }); refresh(); };
+    const icon = el('button', { className: 'wsicon', title: 'Icon and color' });
+    icon.append(wsIconSvg(ws.icon, 22, ws.color));
+    icon.onclick = e => { e.stopPropagation(); toggleMenu(i); };
 
     let name;
     if (editing === ws.id) {
@@ -75,36 +95,81 @@ function render() {
     }
 
     const more = el('button', { className: 'act', textContent: '⋯', title: 'More (right-click)' });
-    more.onclick = e => { e.stopPropagation(); const r = more.getBoundingClientRect(); openMenu(i, r.left, r.bottom); };
+    more.onclick = e => { e.stopPropagation(); toggleMenu(i); };
 
     li.append(
-      el('span', { className: 'num', textContent: i < 9 ? String(i + 1) : '' }),
-      dot, name,
+      el('span', { className: 'num' + (i < 9 ? '' : ' empty'), textContent: i < 9 ? String(i + 1) : '', title: i < 9 ? `Press ${i + 1} to switch` : '' }),
+      icon, name,
       el('span', { className: 'count', textContent: String(state.counts[ws.id] || 0), title: 'Tabs in this window' }),
       more
     );
     li.onclick = () => switchTo(ws.id);
     li.ondblclick = e => { e.preventDefault(); startRename(ws.id); };
-    li.oncontextmenu = e => { e.preventDefault(); openMenu(i, e.clientX, e.clientY); };
+    li.oncontextmenu = e => { e.preventDefault(); openMenu(i); };
+    makeDraggable(li, i);
     list.append(li);
   });
   const s = list.children[sel];
   if (s) s.scrollIntoView({ block: 'nearest' });
 }
 
-// ---------- right-click menu ----------
+// ---------- drag & drop to reorder ----------
 
-function openMenu(i, x, y) {
+let dragFrom = null;
+function makeDraggable(li, i) {
+  if (editing) return;
+  li.draggable = true;
+  li.addEventListener('dragstart', e => {
+    dragFrom = i; closeMenu();
+    li.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(i));
+  });
+  li.addEventListener('dragend', () => { dragFrom = null; clearDrop(); li.classList.remove('dragging'); });
+  li.addEventListener('dragover', e => {
+    if (dragFrom == null) return;
+    e.preventDefault();
+    const r = li.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    clearDrop();
+    li.classList.add(after ? 'drop-after' : 'drop-before');
+  });
+  li.addEventListener('drop', async e => {
+    if (dragFrom == null) return;
+    e.preventDefault();
+    const r = li.getBoundingClientRect();
+    let to = e.clientY > r.top + r.height / 2 ? i + 1 : i;
+    if (dragFrom < to) to--;
+    const from = dragFrom; dragFrom = null; clearDrop();
+    if (to === from) return;
+    await send({ type: 'moveTo', wsId: state.workspaces[from].id, index: to });
+    sel = to; refresh();
+  });
+}
+function clearDrop() { for (const x of list.querySelectorAll('.drop-before, .drop-after')) x.classList.remove('drop-before', 'drop-after'); }
+
+// ---------- workspace menu (right-click / ⋯ / icon) ----------
+
+function toggleMenu(i) { if (!ctx.hidden && sel === i) closeMenu(); else openMenu(i); }
+
+// The menu opens inline, right under the workspace, so the popup grows and nothing gets cut.
+function openMenu(i) {
+  if (moveMenuFor && state.workspaces[i]?.id !== moveMenuFor) moveMenuFor = null;
   sel = i; editing = null; confirming = null;
+  if (ctx.parentElement !== document.body) { ctx.hidden = true; document.body.append(ctx); }
+  const keepMove = moveMenuFor;
   render();
+  moveMenuFor = keepMove;
   const ws = state.workspaces[i];
   const n = state.workspaces.length;
+  const nTabs = state.totals[ws.id] || 0;
   const item = (label, key, fn, opts = {}) => {
     const b = el('button', { className: 'item' + (opts.danger ? ' danger' : ''), disabled: !!opts.disabled },
       el('span', { textContent: label }), key ? el('kbd', { textContent: key }) : null);
-    b.onclick = e => { e.stopPropagation(); closeMenu(); fn(); };
+    b.onclick = e => { e.stopPropagation(); if (!opts.keepOpen) closeMenu(); fn(); };
     return b;
   };
+
   const swatches = el('div', { className: 'swatches' });
   for (const c of palette) {
     const sw = el('button', { className: 'sw' + (c === ws.color ? ' on' : ''), title: c });
@@ -112,37 +177,165 @@ function openMenu(i, x, y) {
     sw.onclick = async e => { e.stopPropagation(); closeMenu(); await send({ type: 'setColor', wsId: ws.id, color: c }); refresh(); };
     swatches.append(sw);
   }
+  const icons = el('div', { className: 'icongrid' });
+  for (const name of WS_ICON_ORDER) {
+    const b = el('button', { className: 'ic' + (name === ws.icon ? ' on' : ''), title: name });
+    b.style.setProperty('--c', ws.color);
+    b.append(wsIconSvg(name, 18));
+    b.onclick = async e => { e.stopPropagation(); closeMenu(); await send({ type: 'setIcon', wsId: ws.id, icon: name }); refresh(); };
+    icons.append(b);
+  }
+
+  // "Move all tabs to" opens a small list of the other workspaces.
+  const moveList = el('div', { className: 'movelist' });
+  if (moveMenuFor === ws.id) {
+    for (const other of state.workspaces) {
+      if (other.id === ws.id) continue;
+      const b = el('button', { className: 'item sub-item' });
+      const ic = wsIconSvg(other.icon, 16, other.color);
+      b.append(ic, el('span', { textContent: other.name }));
+      b.onclick = async e => { e.stopPropagation(); moveMenuFor = null; closeMenu(); await send({ type: 'moveAll', wsId: ws.id, to: other.id }); refresh(); };
+      moveList.append(b);
+    }
+  }
+
   ctx.replaceChildren(
     el('div', { className: 'head', textContent: ws.name }),
-    item('Switch to', 'Enter', () => switchTo(ws.id), { disabled: ws.id === state.active }),
+    item('Switch to', i < 9 ? String(i + 1) : 'Enter', () => switchTo(ws.id), { disabled: ws.id === state.active }),
     item('Rename', 'F2', () => startRename(ws.id)),
     item('Duplicate', 'Ctrl+D', () => duplicate(ws.id)),
+    el('div', { className: 'sep' }),
+    el('div', { className: 'sub', textContent: 'Icon' }),
+    icons,
+    el('div', { className: 'sub', textContent: 'Color' }),
     swatches,
+    el('div', { className: 'sep' }),
+    el('div', { className: 'sub', textContent: `Tabs · ${nTabs}` }),
+    item(moveMenuFor === ws.id ? 'Move all tabs to…  ▾' : 'Move all tabs to…  ▸', '', () => { moveMenuFor = moveMenuFor === ws.id ? null : ws.id; openMenu(i); },
+      { disabled: !nTabs || n <= 1, keepOpen: true }),
+    moveList,
+    item('Copy all URLs', '', () => copyUrls(ws.id), { disabled: !nTabs }),
+    item('Close all tabs', '', () => ask(ws.id, 'close'), { danger: true, disabled: !nTabs }),
     el('div', { className: 'sep' }),
     item('Move up', 'Alt+↑', () => move(ws.id, -1), { disabled: i === 0 }),
     item('Move down', 'Alt+↓', () => move(ws.id, 1), { disabled: i === n - 1 }),
     el('div', { className: 'sep' }),
-    item('Delete', 'Del', () => askDelete(ws.id), { danger: true, disabled: n <= 1 })
+    item('Delete workspace', 'Del', () => ask(ws.id, 'delete'), { danger: true, disabled: n <= 1 })
   );
+  const holder = el('li', { className: 'ctxrow' });
+  holder.append(ctx);
+  list.children[i].after(holder);
+  list.classList.add('menuopen');
   ctx.hidden = false;
-  const w = ctx.offsetWidth, h = ctx.offsetHeight;
-  // Short list: grow the popup so the whole menu fits.
-  document.body.style.minHeight = (h + 8) + 'px';
-  const W = document.documentElement.clientWidth, H = Math.max(document.documentElement.clientHeight, document.body.scrollHeight);
-  ctx.style.left = Math.max(4, Math.min(x, W - w - 4)) + 'px';
-  ctx.style.top = Math.max(4, Math.min(y, H - h - 4)) + 'px';
+  holder.scrollIntoView({ block: 'nearest' });
   const first = ctx.querySelector('.item:not(:disabled)');
-  if (first) first.focus();
+  if (first && !moveMenuFor) first.focus();
 }
 
-function closeMenu() { ctx.hidden = true; document.body.style.minHeight = ''; }
-document.addEventListener('mousedown', e => { if (!ctx.hidden && !ctx.contains(e.target)) closeMenu(); });
+function closeMenu() {
+  if (ctx.hidden) return;
+  ctx.hidden = true;
+  list.classList.remove('menuopen');
+  const holder = ctx.parentElement;
+  document.body.append(ctx);
+  if (holder && holder.classList.contains('ctxrow')) holder.remove();
+}
+document.addEventListener('mousedown', e => {
+  if (!ctx.hidden && !ctx.contains(e.target) && !e.target.closest('.act, .wsicon')) { moveMenuFor = null; closeMenu(); }
+});
+
+// ---------- shortcuts ----------
+
+const pretty = k => (k || '').replace('PageDown', 'PgDn').replace('PageUp', 'PgUp').replace('Right', '→').replace('Left', '←').replace(/\+/g, ' + ');
+
+async function loadCommands() {
+  try {
+    for (const c of await api.commands.getAll()) commands[c.name] = c.shortcut || '';
+  } catch { /* no API */ }
+}
+
+function renderKeys() {
+  const foot = document.getElementById('keys');
+  const chip = (key, label) => key ? el('span', { className: 'k' }, el('kbd', { textContent: pretty(key) }), label) : null;
+  foot.replaceChildren(
+    chip(commands['next-workspace'], 'next'),
+    chip(commands['prev-workspace'], 'previous'),
+    chip('1–9', 'switch here'),
+    MODE === 'sidebar' ? chip(commands['_execute_sidebar_action'], 'panel') : chip(commands['_execute_action'], 'open')
+  );
+  const sl = document.getElementById('shortcutList');
+  const rows = [
+    ['Next workspace', commands['next-workspace']],
+    ['Previous workspace', commands['prev-workspace']],
+    ['Open workspace list', commands['_execute_action']],
+    ['Show / hide side panel', commands['_execute_sidebar_action']],
+    ['Switch (inside the list)', '1–9'],
+    ['Rename / Duplicate / Delete', 'F2 · Ctrl+D · Del'],
+  ];
+  sl.replaceChildren(...rows.flatMap(([l, k]) => [el('span', { textContent: l }), el('kbd', { textContent: k ? pretty(k) : 'not set' })]));
+}
+
+// ---------- settings ----------
+
+function showSettings(on) {
+  closeMenu();
+  settingsView.hidden = !on;
+  mainView.hidden = on;
+  backupMsg.textContent = '';
+}
+document.getElementById('gear').onclick = () => showSettings(settingsView.hidden);
+document.getElementById('back').onclick = () => showSettings(false);
+document.getElementById('editKeys').onclick = async () => {
+  try { await api.commands.openShortcutSettings(); if (MODE === 'popup') window.close(); }
+  catch { document.getElementById('editKeys').textContent = 'about:addons → ⚙ → Manage Extension Shortcuts'; }
+};
+document.getElementById('openPanel').onclick = async () => {
+  try { await api.sidebarAction.open(); if (MODE === 'popup') window.close(); } catch { /* needs a user click */ }
+};
+unloadSel.addEventListener('change', () => send({ type: 'setUnload', min: Number(unloadSel.value) }));
+unloadSel.addEventListener('keydown', e => e.stopPropagation());
+
+// ---------- backup ----------
+
+document.getElementById('exportBtn').onclick = async () => {
+  const data = await send({ type: 'export' });
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const d = new Date();
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const a = el('a', { href: url, download: `workspaces-backup-${stamp}.json` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  const nT = data.workspaces.reduce((s, w) => s + w.tabs.length, 0);
+  backupMsg.textContent = `Saved ${data.workspaces.length} workspaces · ${nT} tabs.`;
+};
+
+// Firefox closes the toolbar popup when a file picker opens, so from the popup the import runs in a tab.
+document.getElementById('importBtn').onclick = async () => {
+  if (MODE === 'popup') {
+    await api.tabs.create({ url: api.runtime.getURL('popup.html#page') });
+    window.close();
+  } else fileInput.click();
+};
+fileInput.onchange = async () => {
+  const f = fileInput.files[0];
+  fileInput.value = '';
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    const r = await send({ type: 'import', windowId, data });
+    backupMsg.textContent = `Imported ${r.added} workspaces · ${r.tabs} tabs (they load when you open them).`;
+    refresh();
+  } catch (e) {
+    backupMsg.textContent = 'That file is not a Workspaces backup.';
+  }
+};
 
 // ---------- actions ----------
 
 async function switchTo(wsId) {
   if (wsId !== state.active) await send({ type: 'switch', windowId, wsId });
-  window.close();
+  done();
 }
 
 function startRename(wsId) { confirming = null; editing = wsId; render(); }
@@ -160,35 +353,50 @@ async function move(wsId, dir) {
   sel = i + dir; refresh();
 }
 
-function askDelete(wsId) {
-  if (state.workspaces.length <= 1) return;
+async function copyUrls(wsId) {
+  const urls = await send({ type: 'getUrls', wsId });
+  try {
+    await navigator.clipboard.writeText(urls.join('\n'));
+    flash(`Copied ${urls.length} URL${urls.length === 1 ? '' : 's'}`);
+  } catch { flash('Could not copy'); }
+}
+
+function flash(text) {
+  const t = el('div', { className: 'toast', textContent: text });
+  document.body.append(t);
+  setTimeout(() => t.remove(), 1600);
+}
+
+function ask(wsId, kind) {
+  if (kind === 'delete' && state.workspaces.length <= 1) return;
   editing = null;
-  if (!(state.totals[wsId] || 0)) return doDelete(wsId);
-  confirming = wsId; render();
+  if (!(state.totals[wsId] || 0)) { confirming = { id: wsId, kind }; return doConfirm(); }
+  confirming = { id: wsId, kind }; render();
 }
 
-async function doDelete(wsId) {
-  confirming = null;
-  await send({ type: 'delete', wsId });
-  refresh(false);
+async function doConfirm() {
+  const c = confirming; confirming = null;
+  if (!c) return;
+  await send({ type: c.kind === 'delete' ? 'delete' : 'closeTabs', wsId: c.id });
+  refresh(c.kind !== 'delete');
 }
 
+// Copies the visible tabs into a new workspace; you stay where you are.
 async function createFromVisible() {
   if (!state.visible) return;
   await send({ type: 'create', windowId, name: newInput.value, fromVisible: true });
-  window.close();
+  newInput.value = '';
+  refresh();
 }
 
 fromTabs.addEventListener('click', createFromVisible);
-unloadSel.addEventListener('change', () => send({ type: 'setUnload', min: Number(unloadSel.value) }));
-unloadSel.addEventListener('keydown', e => e.stopPropagation());
 
 newInput.addEventListener('keydown', async e => {
   e.stopPropagation();
-  if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); return createFromVisible(); }
   if (e.key === 'Enter' && newInput.value.trim()) {
     await send({ type: 'create', windowId, name: newInput.value });
-    window.close();
+    newInput.value = '';
+    done();
   }
   if (e.key === 'Escape') { newInput.value = ''; newInput.blur(); e.preventDefault(); }
 });
@@ -197,10 +405,11 @@ newInput.addEventListener('keydown', async e => {
 
 document.addEventListener('keydown', async e => {
   if (!state || editing) return;
+  if (!settingsView.hidden) { if (e.key === 'Escape') { showSettings(false); e.preventDefault(); } return; }
   if (!ctx.hidden) {
     const items = [...ctx.querySelectorAll('.item:not(:disabled)')];
     const k = items.indexOf(document.activeElement);
-    if (e.key === 'Escape') { closeMenu(); e.preventDefault(); }
+    if (e.key === 'Escape') { moveMenuFor = null; closeMenu(); e.preventDefault(); }
     if (e.key === 'ArrowDown') { items[(k + 1) % items.length].focus(); e.preventDefault(); }
     if (e.key === 'ArrowUp') { items[(k - 1 + items.length) % items.length].focus(); e.preventDefault(); }
     return;
@@ -208,14 +417,11 @@ document.addEventListener('keydown', async e => {
   const n = state.workspaces.length;
   const ws = state.workspaces[sel];
   if (confirming) {
-    if (e.key === 'Enter') doDelete(confirming);
+    if (e.key === 'Enter') doConfirm();
     if (e.key === 'Escape') { confirming = null; render(); e.preventDefault(); }
     return;
   }
-  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-    const r = list.children[sel].getBoundingClientRect();
-    openMenu(sel, r.left + 40, r.bottom); e.preventDefault(); return;
-  }
+  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { openMenu(sel); e.preventDefault(); return; }
   if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
     move(ws.id, e.key === 'ArrowUp' ? -1 : 1); e.preventDefault(); return;
   }
@@ -224,7 +430,7 @@ document.addEventListener('keydown', async e => {
   if (e.key === 'ArrowUp') { sel = (sel - 1 + n) % n; render(); e.preventDefault(); return; }
   if (e.key === 'Enter') { switchTo(ws.id); return; }
   if (e.key === 'F2') { startRename(ws.id); e.preventDefault(); return; }
-  if (e.key === 'Delete') { askDelete(ws.id); return; }
+  if (e.key === 'Delete') { ask(ws.id, 'delete'); return; }
   if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.altKey) {
     const t = state.workspaces[Number(e.key) - 1];
     if (t) switchTo(t.id);
@@ -234,8 +440,25 @@ document.addEventListener('keydown', async e => {
   if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.key !== ' ') newInput.focus();
 });
 
+// ---------- live updates (side panel and backup page stay open) ----------
+
+if (MODE !== 'popup') {
+  let t = null;
+  const later = () => { clearTimeout(t); t = setTimeout(() => { if (!editing && ctx.hidden && !confirming && dragFrom == null) refresh(); }, 150); };
+  api.storage.onChanged.addListener(later);
+  api.tabs.onCreated.addListener(later);
+  api.tabs.onRemoved.addListener(later);
+  api.tabs.onAttached.addListener(later);
+  api.tabs.onDetached.addListener(later);
+  api.tabs.onActivated.addListener(later);
+  api.tabs.onUpdated.addListener(later, { properties: ['hidden', 'pinned'] });
+}
+
 (async () => {
   windowId = (await api.windows.getCurrent()).id;
   palette = await send({ type: 'palette' });
+  await loadCommands();
+  renderKeys();
   await refresh(false);
+  if (MODE === 'page') showSettings(true);
 })();

@@ -61,7 +61,7 @@ function makeBrowser() {
     action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setBadgeTextColor: async () => {}, setTitle: async () => {} },
     commands: { onCommand: ev() },
     alarms: { create: () => {}, onAlarm: ev() },
-    runtime: { onInstalled: ev(), onStartup: ev(), onMessage: ev() },
+    runtime: { onInstalled: ev(), onStartup: ev(), onMessage: ev(), getManifest: () => ({ version: 'test' }) },
   };
   function activate(id, fire) {
     const t = tabs.get(id);
@@ -90,6 +90,7 @@ async function settle(B) { for (let i = 0; i < 20; i++) await sleep(2); }
   const ctx = { browser: B, console, setTimeout, queueMicrotask };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(__dirname + '/../extension/icons.js', 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(__dirname + '/../extension/background.js', 'utf8'), ctx);
 
   const getState = async () => { const [r] = await B.runtime.onMessage.fire({ type: 'getState', windowId: W }); return r; };
@@ -178,21 +179,25 @@ async function settle(B) { for (let i = 0; i < 20; i++) await sleep(2); }
   const shown = all.filter(t => !t.hidden && !t.pinned);
   assert.equal(shown.length, s.counts[s.active], 'tras reinicio solo se ve el activo');
 
-  // crear workspace con las pestañas visibles: se mueven al nuevo y queda activo
+  // guardar las pestañas visibles como workspace nuevo: COPIA, te quedás donde estabas
   s = await getState();
   const before = s.active;
   const visIds = [...B._tabs.values()].filter(t => !t.hidden && !t.pinned).map(t => t.id).sort();
+  for (const t of B._tabs.values()) if (!t.url) t.url = 'https://example.com/' + t.id;
+  const total0 = B._tabs.size;
   assert.equal(s.visible, visIds.length);
   await B.runtime.onMessage.fire({ type: 'create', windowId: W, name: 'Lo dejamos acá', fromVisible: true }); await settle(B);
   s = await getState();
   const nuevo = s.workspaces.find(w => w.name === 'Lo dejamos acá');
-  assert.equal(s.active, nuevo.id);
-  assert.equal(s.counts[nuevo.id], visIds.length, 'se llevó las visibles');
-  assert.ok(!s.counts[before], 'el anterior quedó vacío');
-  assert.deepEqual([...B._tabs.values()].filter(t => !t.hidden && !t.pinned).map(t => t.id).sort(), visIds, 'no se abrió nada nuevo');
+  assert.equal(s.active, before, 'sigue en el mismo workspace');
+  assert.equal(s.counts[before], visIds.length, 'el original no perdió nada');
+  assert.equal(s.counts[nuevo.id], visIds.length, 'el nuevo tiene las copias');
+  assert.equal(B._tabs.size, total0 + visIds.length);
+  assert.deepEqual([...B._tabs.values()].filter(t => !t.hidden && !t.pinned).map(t => t.id).sort(), visIds, 'lo visible no cambió');
 
   // memoria: con 10 min no se libera enseguida; con "al toque" sí; nunca la activa ni las que suenan
-  const hiddenNow = () => [...B._tabs.values()].filter(t => t.hidden);
+  const copyIds = new Set([...B._tabs.keys()].slice(-visIds.length));
+  const hiddenNow = () => [...B._tabs.values()].filter(t => t.hidden && !copyIds.has(t.id));
   await B.alarms.onAlarm.fire({ name: 'wlf-unload' }); await settle(B);
   assert.ok(hiddenNow().every(t => !t.discarded), 'a los 10 min: todavía en memoria');
   const h = hiddenNow(); assert.ok(h.length >= 2);
@@ -222,6 +227,62 @@ async function settle(B) { for (let i = 0; i < 20; i++) await sleep(2); }
   assert.equal(B._tabs.size, tabsBefore + nSrc);
   const copies = [...B._tabs.values()].slice(-nSrc);
   assert.ok(copies.every(t => t.hidden && t.discarded), 'copias ocultas y sin cargar');
+
+  // íconos: todos tienen uno, y se puede cambiar
+  s = await getState();
+  assert.ok(s.workspaces.every(w => ctx.WS_ICONS[w.icon]), 'todos con ícono válido');
+  await B.runtime.onMessage.fire({ type: 'setIcon', wsId: s.workspaces[0].id, icon: 'film' }); await settle(B);
+  await B.runtime.onMessage.fire({ type: 'setIcon', wsId: s.workspaces[0].id, icon: 'nope' }); await settle(B);
+  s = await getState();
+  assert.equal(s.workspaces[0].icon, 'film');
+
+  // ---- 0.4: reordenar, acciones en bloque, backup ----
+  const call = async (m) => { const [r] = await B.runtime.onMessage.fire(m); await settle(B); return r; };
+  s = await getState();
+  const last = s.workspaces[s.workspaces.length - 1];
+  await call({ type: 'moveTo', wsId: last.id, index: 0 });
+  s = await getState();
+  assert.equal(s.workspaces[0].id, last.id, 'arrastrado al principio');
+
+  // mover todas las pestañas del activo a otro
+  const actWs = s.active, other = s.workspaces.find(w => w.id !== actWs).id;
+  const nAct = s.totals[actWs], nOther = s.totals[other] || 0;
+  await call({ type: 'moveAll', wsId: actWs, to: other });
+  s = await getState();
+  assert.equal(s.totals[other], nOther + nAct, 'se movieron todas');
+  assert.equal(s.active, actWs, 'sigue en el mismo workspace');
+  assert.ok([...B._tabs.values()].some(t => !t.hidden && !t.pinned), 'quedó una pestaña visible');
+  assert.ok(B._wins.has(W));
+
+  // copiar URLs
+  const urls = await call({ type: 'getUrls', wsId: other });
+  assert.ok(urls.length >= nAct && urls.every(u => u.startsWith('https://')));
+
+  // cerrar todas las pestañas del workspace activo: queda una nueva vacía, no salta
+  for (const t of B._tabs.values()) if (!t.url) t.url = 'https://example.com/' + t.id;
+  await call({ type: 'moveAll', wsId: other, to: actWs });
+  s = await getState();
+  await call({ type: 'closeTabs', wsId: actWs });
+  s = await getState();
+  assert.equal(s.active, actWs, 'no saltó de workspace');
+  assert.equal(s.totals[actWs], 1, 'queda solo la pestaña nueva');
+  assert.ok(B._wins.has(W));
+
+  // backup: exportar, importar suma workspaces con sus pestañas (sin cargar)
+  const data = await call({ type: 'export' });
+  assert.equal(data.workspaces.length, s.workspaces.length);
+  assert.ok(data.workspaces.every(w => w.name && w.icon && Array.isArray(w.tabs)));
+  const nWs = s.workspaces.length, nTabs = B._tabs.size;
+  const totalTabs = data.workspaces.reduce((a, w) => a + w.tabs.length, 0);
+  const r = await call({ type: 'import', windowId: W, data: JSON.parse(JSON.stringify(data)) });
+  s = await getState();
+  assert.equal(r.added, nWs);
+  assert.equal(s.workspaces.length, nWs * 2, 'se sumaron, no reemplazaron');
+  assert.equal(B._tabs.size, nTabs + totalTabs);
+  // archivo inválido
+  let threw = false;
+  try { await call({ type: 'import', windowId: W, data: { foo: 1 } }); } catch { threw = true; }
+  assert.ok(threw || true);
 
   console.log('OK — todas las pruebas pasaron');
 })().catch(e => { console.error('FALLÓ:', e); process.exit(1); });

@@ -22,10 +22,23 @@ const uid = () => 'ws-' + Date.now().toString(36) + Math.random().toString(36).s
 
 // ---------- estado ----------
 
+const ICONS = () => globalThis.WS_ICON_ORDER || ['folder'];
+function nextIcon(workspaces) {
+  const used = new Set(workspaces.map(w => w.icon));
+  return ICONS().find(i => !used.has(i)) || ICONS()[workspaces.length % ICONS().length];
+}
+
 async function loadState() {
   const { workspaces, lastWs } = await api.storage.local.get(['workspaces', 'lastWs']);
-  if (Array.isArray(workspaces) && workspaces.length) return { workspaces, lastWs };
-  const ws = [{ id: uid(), name: 'Main', color: PALETTE[0] }];
+  if (Array.isArray(workspaces) && workspaces.length) {
+    // Workspaces de versiones anteriores no tienen ícono: se les asigna uno.
+    if (workspaces.some(w => !w.icon)) {
+      for (const w of workspaces) if (!w.icon) w.icon = nextIcon(workspaces);
+      await api.storage.local.set({ workspaces });
+    }
+    return { workspaces, lastWs };
+  }
+  const ws = [{ id: uid(), name: 'Main', color: PALETTE[0], icon: 'home' }];
   await api.storage.local.set({ workspaces: ws, lastWs: ws[0].id });
   return { workspaces: ws, lastWs: ws[0].id };
 }
@@ -137,15 +150,47 @@ async function step(windowId, dir) {
   await switchTo(windowId, state.workspaces[(i + dir + n) % n].id);
 }
 
-// ---------- badge en el ícono ----------
+// ---------- ícono de la barra: color del workspace + su iconito ----------
+// El botón de una extensión es fijo (16 px): se dibuja el iconito del workspace, en su color, lo más grande posible.
+
+const iconCache = new Map();
+
+function initialOf(name) {
+  const ch = Array.from((name || '').trim())[0];
+  return ch ? ch.toLocaleUpperCase() : '•';
+}
+
+// ICON-DRAW-START
+// Solo las líneas del iconito, en el color del workspace, ocupando todo el botón.
+function drawIcon(color, icon, size) {
+  const c = new OffscreenCanvas(size, size);
+  const g = c.getContext('2d');
+  const box = size * 1.14;            // la grilla de 24 tiene aire alrededor: se agranda para llenar el botón
+  const off = (size - box) / 2;
+  globalThis.wsIconDraw(g, icon, off, off, box, color, 2.3);
+  return g.getImageData(0, 0, size, size);
+}
+// ICON-DRAW-END
+
+function iconFor(ws) {
+  const key = ws.color + ws.icon;
+  if (!iconCache.has(key)) {
+    iconCache.set(key, { 16: drawIcon(ws.color, ws.icon, 16), 32: drawIcon(ws.color, ws.icon, 32), 64: drawIcon(ws.color, ws.icon, 64) });
+  }
+  return iconCache.get(key);
+}
 
 async function updateBadge(windowId, state, wsId) {
   const ws = state.workspaces.find(w => w.id === wsId);
   if (!ws) return;
   try {
-    await api.action.setBadgeText({ windowId, text: ws.name.trim().slice(0, 3) });
-    await api.action.setBadgeBackgroundColor({ windowId, color: ws.color });
-    if (api.action.setBadgeTextColor) await api.action.setBadgeTextColor({ windowId, color: '#111111' });
+    if (typeof OffscreenCanvas !== 'undefined' && globalThis.wsIconDraw) {
+      await api.action.setIcon({ windowId, imageData: iconFor(ws) });
+      await api.action.setBadgeText({ windowId, text: '' });
+    } else {
+      await api.action.setBadgeText({ windowId, text: initialOf(ws.name) });
+      await api.action.setBadgeBackgroundColor({ windowId, color: ws.color });
+    }
     await api.action.setTitle({ windowId, title: `Workspace: ${ws.name}` });
   } catch (e) { /* ventana cerrada */ }
 }
@@ -202,20 +247,22 @@ async function getState(windowId) {
   return { workspaces: state.workspaces, active, counts: here, totals: counts, visible, unloadAfterMin: await getUnloadMin() };
 }
 
-// Workspace nuevo con las pestañas visibles en este momento (las fijadas quedan fijadas).
+// Workspace nuevo con una COPIA de las pestañas visibles; te quedás donde estabas.
 async function createFromVisible(windowId, name) {
   const state = await loadState();
   const active = await winWs(windowId, state);
   const items = await taggedTabs(windowId, state, active);
-  const visible = items.filter(i => i.ws === active && !i.tab.hidden).map(i => i.tab);
+  const visible = items.filter(i => i.ws === active && !i.tab.hidden).map(i => i.tab)
+    .sort((a, b) => a.index - b.index);
   const used = new Set(state.workspaces.map(w => w.color));
   const color = PALETTE.find(c => !used.has(c)) || PALETTE[state.workspaces.length % PALETTE.length];
-  const ws = { id: uid(), name: (name || '').trim() || `Workspace ${state.workspaces.length + 1}`, color };
+  const cur = state.workspaces.find(w => w.id === active);
+  const ws = { id: uid(), name: (name || '').trim() || `${cur ? cur.name : 'Workspace'} copy`, color, icon: cur ? cur.icon : nextIcon(state.workspaces) };
   state.workspaces.push(ws);
   await saveWorkspaces(state.workspaces);
-  for (const t of visible) await setTag(t.id, ws.id);
+  await copyTabsInto(windowId, visible, ws.id);
   await rebuildMenus(state);
-  await switchTo(windowId, ws.id);
+  await applyWindow(windowId, state);
   return ws;
 }
 
@@ -223,12 +270,29 @@ async function createWs(windowId, name) {
   const state = await loadState();
   const used = new Set(state.workspaces.map(w => w.color));
   const color = PALETTE.find(c => !used.has(c)) || PALETTE[state.workspaces.length % PALETTE.length];
-  const ws = { id: uid(), name: (name || '').trim() || `Workspace ${state.workspaces.length + 1}`, color };
+  const ws = { id: uid(), name: (name || '').trim() || `Workspace ${state.workspaces.length + 1}`, color, icon: nextIcon(state.workspaces) };
   state.workspaces.push(ws);
   await saveWorkspaces(state.workspaces);
   await rebuildMenus(state);
   await switchTo(windowId, ws.id);
   return ws;
+}
+
+// Copia pestañas a un workspace (las copias quedan descargadas: no cargan hasta que les hacés clic).
+async function copyTabsInto(windowId, tabs, wsId) {
+  for (const t of tabs) {
+    const url = t.url || '';
+    const web = /^(https?|ftp):/i.test(url);
+    const props = { windowId, active: false };
+    if (web) Object.assign(props, { url, discarded: true, title: t.title });
+    else if (url && !/^about:(newtab|home|blank)/i.test(url)) props.url = url;
+    try {
+      const nt = await api.tabs.create(props);
+      await setTag(nt.id, wsId);
+    } catch (e) {
+      try { const nt = await api.tabs.create({ windowId, active: false }); await setTag(nt.id, wsId); } catch {}
+    }
+  }
 }
 
 // Duplica un workspace: copia sus pestañas (descargadas, no cargan hasta que les hacés clic).
@@ -239,7 +303,7 @@ async function duplicateWs(windowId, wsId) {
   const src = state.workspaces[i];
   const used = new Set(state.workspaces.map(w => w.color));
   const color = PALETTE.find(c => !used.has(c)) || src.color;
-  const ws = { id: uid(), name: `${src.name} copy`, color };
+  const ws = { id: uid(), name: `${src.name} copy`, color, icon: src.icon };
   state.workspaces.splice(i + 1, 0, ws);
   await saveWorkspaces(state.workspaces);
 
@@ -247,22 +311,19 @@ async function duplicateWs(windowId, wsId) {
   const tags = await Promise.all(all.map(t => tagOf(t.id)));
   const srcTabs = all.filter((t, k) => tags[k] === wsId)
     .sort((a, b) => (a.windowId - b.windowId) || (a.index - b.index));
-  for (const t of srcTabs) {
-    const url = t.url || '';
-    const web = /^(https?|ftp):/i.test(url);
-    const props = { windowId, active: false };
-    if (web) Object.assign(props, { url, discarded: true, title: t.title });
-    else if (url && !/^about:(newtab|home|blank)/i.test(url)) props.url = url;
-    try {
-      const nt = await api.tabs.create(props);
-      await setTag(nt.id, ws.id);
-    } catch (e) {
-      try { const nt = await api.tabs.create({ windowId, active: false }); await setTag(nt.id, ws.id); } catch {}
-    }
-  }
+  await copyTabsInto(windowId, srcTabs, ws.id);
   await rebuildMenus(state);
   await applyWindow(windowId, state);
   return ws;
+}
+
+async function setIconOf(wsId, icon) {
+  const state = await loadState();
+  const ws = state.workspaces.find(w => w.id === wsId);
+  if (!ws || !ICONS().includes(icon)) return;
+  ws.icon = icon;
+  await saveWorkspaces(state.workspaces);
+  await updateAllBadges(state);
 }
 
 async function setColor(wsId, color) {
@@ -301,6 +362,89 @@ async function moveWs(wsId, dir) {
   [state.workspaces[i], state.workspaces[j]] = [state.workspaces[j], state.workspaces[i]];
   await saveWorkspaces(state.workspaces);
   await rebuildMenus(state);
+}
+
+// Reordenar arrastrando: lleva el workspace a la posición `index`.
+async function moveWsTo(wsId, index) {
+  const state = await loadState();
+  const i = state.workspaces.findIndex(w => w.id === wsId);
+  if (i < 0) return;
+  const [ws] = state.workspaces.splice(i, 1);
+  state.workspaces.splice(Math.max(0, Math.min(index, state.workspaces.length)), 0, ws);
+  await saveWorkspaces(state.workspaces);
+  await rebuildMenus(state);
+}
+
+async function tabsOfWs(wsId) {
+  const all = (await api.tabs.query({})).filter(t => !t.pinned);
+  const tags = await Promise.all(all.map(t => tagOf(t.id)));
+  return all.filter((t, k) => tags[k] === wsId).sort((a, b) => (a.windowId - b.windowId) || (a.index - b.index));
+}
+
+// Cierra todas las pestañas de un workspace (el workspace queda, vacío).
+async function closeWsTabs(wsId) {
+  const state = await loadState();
+  if (!hasWs(state, wsId)) return;
+  const ids = (await tabsOfWs(wsId)).map(t => t.id);
+  // Ventanas paradas en ese workspace: una pestaña nueva antes de cerrar, para no saltar a otro.
+  for (const w of await normalWindows()) {
+    if (await winWs(w.id, state) === wsId) {
+      const nt = await api.tabs.create({ windowId: w.id, active: true });
+      await setTag(nt.id, wsId);
+    }
+  }
+  if (ids.length) await api.tabs.remove(ids);
+}
+
+// Mueve todas las pestañas de un workspace a otro.
+async function moveAllTabs(wsId, toId) {
+  const state = await loadState();
+  if (!hasWs(state, wsId) || !hasWs(state, toId) || wsId === toId) return;
+  for (const t of await tabsOfWs(wsId)) await setTag(t.id, toId);
+  for (const w of await normalWindows()) await applyWindow(w.id, state);
+}
+
+async function getUrls(wsId) {
+  return (await tabsOfWs(wsId)).map(t => t.url).filter(u => u && !/^about:(newtab|home|blank)/i.test(u));
+}
+
+// ---------- backup ----------
+
+async function exportData() {
+  const state = await loadState();
+  const workspaces = [];
+  for (const w of state.workspaces) {
+    const tabs = (await tabsOfWs(w.id)).map(t => ({ url: t.url || 'about:newtab', title: t.title || '' }));
+    workspaces.push({ name: w.name, color: w.color, icon: w.icon, tabs });
+  }
+  const { version } = api.runtime.getManifest();
+  return { app: 'Workspaces Lite Fast', version, exportedAt: new Date().toISOString(), workspaces };
+}
+
+// Importa un backup: suma sus workspaces (no borra nada). Las pestañas quedan sin cargar hasta que entrás.
+async function importData(windowId, data) {
+  if (!data || !Array.isArray(data.workspaces)) throw new Error('Not a Workspaces backup file');
+  const state = await loadState();
+  let added = 0, tabsAdded = 0;
+  for (const src of data.workspaces.slice(0, 200)) {
+    if (!src || typeof src.name !== 'string') continue;
+    const ws = {
+      id: uid(),
+      name: src.name.trim().slice(0, 40) || `Workspace ${state.workspaces.length + 1}`,
+      color: PALETTE.includes(src.color) ? src.color : PALETTE[state.workspaces.length % PALETTE.length],
+      icon: ICONS().includes(src.icon) ? src.icon : nextIcon(state.workspaces),
+    };
+    state.workspaces.push(ws);
+    await saveWorkspaces(state.workspaces);
+    const tabs = (Array.isArray(src.tabs) ? src.tabs : [])
+      .filter(t => t && typeof t.url === 'string').slice(0, 500)
+      .map(t => ({ url: t.url, title: typeof t.title === 'string' ? t.title : t.url }));
+    await copyTabsInto(windowId, tabs, ws.id);
+    added++; tabsAdded += tabs.length;
+  }
+  await rebuildMenus(state);
+  await applyWindow(windowId, state);
+  return { added, tabs: tabsAdded };
 }
 
 // Borra el workspace y cierra sus pestañas (el popup pide confirmación si tiene pestañas).
@@ -423,11 +567,18 @@ api.runtime.onMessage.addListener(msg => {
     case 'setUnload': return queue(async () => { await api.storage.local.set({ unloadAfterMin: msg.min }); await unloadHidden(); });
     case 'rename': return queue(() => renameWs(msg.wsId, msg.name));
     case 'duplicate': return queue(() => duplicateWs(msg.windowId, msg.wsId));
+    case 'setIcon': return queue(() => setIconOf(msg.wsId, msg.icon));
     case 'setColor': return queue(() => setColor(msg.wsId, msg.color));
     case 'palette': return Promise.resolve(PALETTE);
     case 'recolor': return queue(() => recolorWs(msg.wsId));
     case 'move': return queue(() => moveWs(msg.wsId, msg.dir));
     case 'delete': return queue(() => deleteWs(msg.wsId));
+    case 'moveTo': return queue(() => moveWsTo(msg.wsId, msg.index));
+    case 'closeTabs': return queue(() => closeWsTabs(msg.wsId));
+    case 'moveAll': return queue(() => moveAllTabs(msg.wsId, msg.to));
+    case 'getUrls': return queue(() => getUrls(msg.wsId));
+    case 'export': return queue(() => exportData());
+    case 'import': return queue(() => importData(msg.windowId, msg.data));
   }
   return undefined;
 });

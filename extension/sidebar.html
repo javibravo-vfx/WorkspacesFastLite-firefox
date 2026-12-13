@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="sidebar">
+  <header>
+    <div class="brand">
+      <img class="logo" src="icons/icon.svg" alt="">
+      <span class="wordmark">Workspaces</span>
+    </div>
+    <button id="gear" class="iconbtn" title="Settings">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </header>
+
+  <main id="mainView">
+    <ul id="list"></ul>
+
+    <div class="create">
+      <div class="field">
+        <span class="plus">+</span>
+        <input id="new" type="text" placeholder="New workspace" maxlength="40" autocomplete="off">
+        <kbd class="enterhint">Enter</kbd>
+      </div>
+      <button id="fromTabs" class="secondary" title="Copies the tabs you see now into a new workspace. Nothing moves.">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>
+        <span>Save <b id="nVisible">0</b> visible tabs as new workspace</span>
+      </button>
+    </div>
+
+    <footer id="keys"></footer>
+  </main>
+
+  <section id="settingsView" hidden>
+    <button id="back" class="back">‹ Back</button>
+    <div class="setting">
+      <div class="stext">
+        <div class="slabel">Free memory of hidden workspaces</div>
+        <div class="sdesc">Tabs of workspaces you are not using are unloaded after this time. They reload when you open them.</div>
+      </div>
+      <select id="unload">
+        <option value="0">Right away</option>
+        <option value="5">After 5 min</option>
+        <option value="10">After 10 min</option>
+        <option value="30">After 30 min</option>
+        <option value="60">After 1 hour</option>
+        <option value="-1">Never</option>
+      </select>
+    </div>
+    <div class="setting">
+      <div class="stext">
+        <div class="slabel">Side panel</div>
+        <div class="sdesc">The same list, always open on the left side of the window.</div>
+      </div>
+      <button id="openPanel" class="secondary small">Open</button>
+    </div>
+    <div class="setting col">
+      <div class="slabel">Backup</div>
+      <div class="sdesc">Save all workspaces and their tabs to a file, or bring them back. Importing adds workspaces, it never deletes anything.</div>
+      <div class="row">
+        <button id="exportBtn" class="secondary small">Export…</button>
+        <button id="importBtn" class="secondary small">Import…</button>
+      </div>
+      <div id="backupMsg" class="sdesc ok"></div>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div class="setting col">
+      <div class="slabel">Keyboard shortcuts</div>
+      <div id="shortcutList" class="shortcuts"></div>
+      <button id="editKeys" class="secondary small">Change shortcuts…</button>
+    </div>
+  </section>
+
+  <div id="ctx" class="ctx" hidden></div>
+  <script src="icons.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
