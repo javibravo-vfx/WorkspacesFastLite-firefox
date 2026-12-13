@@ -2,7 +2,7 @@
 
 Tab workspaces for Firefox. Just that: switch between sets of tabs instantly.
 
-Tabs from other workspaces are **hidden, never closed**, so switching is instant and nothing reloads.
+Tabs from other workspaces are **hidden, not closed**, so switching is instant while pages are still loaded. No cloud service or runtime dependencies.
 
 ## Usage
 
@@ -15,7 +15,7 @@ Tabs from other workspaces are **hidden, never closed**, so switching is instant
 | Type + **Enter** | New empty workspace |
 | **Save N visible tabs as new workspace** | Copies the tabs you see into a new workspace; nothing moves |
 | **Right-click** a workspace (or ⋯, or its icon) | Switch, rename, duplicate, icon, color, tab actions, move, delete |
-| **F2** / double-click | Rename |
+| **F2** | Rename |
 | **Ctrl+D** | Duplicate (copies its tabs, unloaded until you open them) |
 | Drag a workspace / **Alt+↑↓** | Reorder |
 | **Del** | Delete (asks first: closes its tabs) |
@@ -23,7 +23,12 @@ Tabs from other workspaces are **hidden, never closed**, so switching is instant
 - Every workspace has its own **icon and color**. The toolbar button shows the icon of the active workspace.
 - **Tab actions** in the workspace menu: move all its tabs to another workspace, copy all URLs, close all tabs.
 - **Side panel**: the same list, always open on the left, updating live.
-- **Backup** (⚙ → Backup): export all workspaces and tabs to a `.json` file and import them back. Importing adds workspaces, it never deletes anything.
+- **Find tabs** by title, URL or workspace name. The **Tabs** button lists the current workspace; drag a result onto another workspace to move it, keeping its Container.
+- **Backup** (⚙ → Backup): export workspaces, URLs, icons, colors and the memory setting to JSON; optionally encrypt with a password (AES-256-GCM and PBKDF2). Select which workspaces to import. Import adds workspaces, never deletes existing ones.
+- **Local backups** are opt-in: three daily snapshots are stored locally in plain text. Turn the option off and clear copies if you don't want them stored. Manual encrypted exports don't save the password.
+- **Undo** restores the most recently deleted workspace and its URLs in the current window during this Firefox session. It does not restore form state, history or logged-in sessions.
+- **Containers** remain independent: workspaces can mix any existing Containers. Copies preserve their original Container; imports match by ID/name and skip unavailable or ambiguous Containers rather than opening in the wrong identity. No cookies are read or backed up.
+- Private windows are not managed or backed up.
 - Right-click a tab → **Move to workspace**.
 - Pinned tabs are shown in every workspace.
 - Each window can be on a different workspace.
@@ -34,7 +39,7 @@ The first time tabs are hidden, Firefox asks what to do: choose **Keep Tabs Hidd
 
 ## Memory
 
-Hidden workspaces stay loaded for a while so jumping back and forth is instant. After that their tabs are unloaded: they keep their title and icon but use no memory. When you come back, the active tab loads right away and the rest load when you click them. Tabs playing audio are never unloaded.
+Hidden workspaces stay loaded for a while so jumping back and forth is instant. After that their tabs are unloaded: they keep their title and icon but release most page memory. When you come back, the active tab loads right away and the rest load when you click them. The extension only discards tabs it hid itself, and avoids audible, sharing, active, pinned or non-discardable tabs.
 
 The delay is set in ⚙ (settings): right away, 5, 10 (default), 30 or 60 minutes, or never.
 
@@ -52,9 +57,11 @@ test/        logic test against a simulated Firefox API
 ```
 
 ```
-node test/sim.test.js
+node --test test/*.test.js
 npx web-ext lint -s extension
 npx web-ext run -s extension      # opens Firefox with the extension loaded
 ```
 
 Every push to `main` runs tests + lint and builds the `.xpi`. If the version in `extension/manifest.json` has no release yet and the repo has the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (addons.mozilla.org API keys), GitHub Actions gets it signed by Mozilla (unlisted channel, not listed in the store) and publishes the release.
+
+The Brave port is an investigation, not a supported build. See [Brave feasibility](docs/brave-feasibility.md).

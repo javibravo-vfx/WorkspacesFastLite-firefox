@@ -8,6 +8,8 @@ name: Build & Release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -24,7 +26,7 @@ jobs:
           node-version: 22
 
       - name: Tests
-        run: node test/sim.test.js
+        run: node --test test/*.test.js
 
       - name: Lint
         run: npx --yes web-ext@10.9.0 lint -s extension --warnings-as-errors
@@ -53,7 +55,7 @@ jobs:
           path: dist/*.xpi
 
       - name: Firmar con Mozilla y publicar release
-        if: steps.v.outputs.exists == 'false'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.v.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}

@@ -17,6 +17,12 @@
 
   <main id="mainView">
     <ul id="list"></ul>
+    <div class="tools-row">
+      <input id="tabSearch" type="search" placeholder="Find tabs…" aria-label="Find tabs across workspaces" autocomplete="off">
+      <button id="showTabs" class="secondary small" aria-expanded="false">Tabs</button>
+      <button id="undoDelete" class="secondary small" title="Restore last deleted workspace" hidden>Undo</button>
+    </div>
+    <div id="tabResults" class="tab-results" hidden></div>
 
     <div class="create">
       <div class="field">
@@ -63,7 +69,26 @@
         <button id="exportBtn" class="secondary small">Export…</button>
         <button id="importBtn" class="secondary small">Import…</button>
       </div>
-      <div id="backupMsg" class="sdesc ok"></div>
+      <label class="checkrow"><input id="encryptBackup" type="checkbox"> Encrypt exported backup</label>
+      <input id="backupPassword" type="password" placeholder="Backup password" aria-label="Backup password" autocomplete="new-password">
+      <div class="sdesc">Use a strong password (at least 8 characters); it is never saved. The password is also used to unlock encrypted imports.</div>
+      <label class="checkrow"><input id="autoBackup" type="checkbox"> Keep 3 daily local backups</label>
+      <div class="sdesc">Automatic copies store URLs locally without encryption. Cookies and browsing sessions are never included.</div>
+      <div class="row">
+        <select id="localBackupList" aria-label="Local backups" hidden></select>
+        <button id="reviewLocal" class="secondary small">Review local backups</button>
+        <button id="clearLocal" class="secondary small">Clear</button>
+      </div>
+      <div id="importPreview" hidden>
+        <div id="importChoices"></div>
+        <label class="checkrow"><input type="checkbox" id="restoreSettings"> Restore memory setting</label>
+        <div class="row">
+          <button id="restoreSelected" class="secondary small">Import selected</button>
+          <button id="cancelImport" class="secondary small">Cancel</button>
+        </div>
+      </div>
+      <button id="unlockImport" class="secondary small" hidden>Unlock backup</button>
+      <div id="backupMsg" class="sdesc ok" role="status"></div>
       <input id="importFile" type="file" accept=".json,application/json" hidden>
     </div>
     <div class="setting col">
@@ -75,6 +100,7 @@
 
   <div id="ctx" class="ctx" hidden></div>
   <script src="icons.js"></script>
+  <script src="backup-crypto.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -14,6 +14,18 @@ const mainView = document.getElementById('mainView');
 const settingsView = document.getElementById('settingsView');
 const fileInput = document.getElementById('importFile');
 const backupMsg = document.getElementById('backupMsg');
+const tabSearch = document.getElementById('tabSearch');
+const tabResults = document.getElementById('tabResults');
+const showTabs = document.getElementById('showTabs');
+const undoDelete = document.getElementById('undoDelete');
+const passInput = document.getElementById('backupPassword');
+const importPreview = document.getElementById('importPreview');
+const unlockImport = document.getElementById('unlockImport');
+const autoBackup = document.getElementById('autoBackup');
+const localBackupList = document.getElementById('localBackupList');
+let pendingImport = null, pendingEncrypted = null, localBackups = [];
+let dragTabId = null, searchSeq = 0, browseTabs = false, searchTimer = null;
+
 
 let commands = {};
 let windowId = null;
@@ -50,6 +62,8 @@ function render() {
   document.getElementById('nVisible').textContent = String(state.visible);
   fromTabs.disabled = !state.visible;
   unloadSel.value = String(state.unloadAfterMin);
+  autoBackup.checked = state.autoBackup;
+  undoDelete.hidden = !state.canUndo;
 
   state.workspaces.forEach((ws, i) => {
     const li = el('li');
@@ -104,13 +118,15 @@ function render() {
       more
     );
     li.onclick = () => switchTo(ws.id);
-    li.ondblclick = e => { e.preventDefault(); startRename(ws.id); };
+    // Rename via F2 or the context menu: a single click switches instantly.
     li.oncontextmenu = e => { e.preventDefault(); openMenu(i); };
     makeDraggable(li, i);
+    makeTabDropTarget(li, ws.id);
     list.append(li);
   });
   const s = list.children[sel];
-  if (s) s.scrollIntoView({ block: 'nearest' });
+  if (s && document.activeElement !== tabSearch) s.scrollIntoView({ block: 'nearest' });
+  if (!tabResults.hidden && dragTabId == null) updateTabResults();
 }
 
 // ---------- drag & drop to reorder ----------
@@ -147,6 +163,57 @@ function makeDraggable(li, i) {
   });
 }
 function clearDrop() { for (const x of list.querySelectorAll('.drop-before, .drop-after')) x.classList.remove('drop-before', 'drop-after'); }
+
+// ---------- find / browse tabs, drag a tab onto any workspace ----------
+function makeTabDropTarget(li, wsId) {
+  li.addEventListener('dragover', e => {
+    if (dragTabId == null) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    li.classList.add('tab-drop-target');
+  });
+  li.addEventListener('dragleave', () => li.classList.remove('tab-drop-target'));
+  li.addEventListener('drop', async e => {
+    if (dragTabId == null) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = dragTabId; dragTabId = null;
+    li.classList.remove('tab-drop-target');
+    try { await send({type:'moveTab', tabId:id, to:wsId}); await refresh(); flash('Tab moved'); }
+    catch { flash('Could not move tab'); }
+  });
+}
+async function updateTabResults() {
+  const token = ++searchSeq;
+  const q = tabSearch.value.trim();
+  if (!q && !browseTabs) { tabResults.hidden = true; return; }
+  tabResults.hidden = false;
+  try {
+    const tabs = await send({type:'listTabs',windowId,query:q,allWorkspaces:false});
+    if (token !== searchSeq || dragTabId != null) return;
+    tabResults.replaceChildren();
+    if (!tabs.length) { tabResults.append(el('div',{className:'sdesc',textContent:'No tabs found'})); return; }
+    for (const t of tabs) {
+      const item = el('button',{className:'tab-result',title:t.url,draggable:true},
+        el('span',{className:'tab-title',textContent:t.title}),
+        el('span',{className:'tab-info',textContent:t.workspace + (t.windowId !== windowId ? ' · Other window' : '') + (t.url ? ' · ' + t.url : '')}));
+      item.style.setProperty('--c',t.color);
+      item.onclick = async () => { try { await send({type:'openTab',tabId:t.id}); done(); } catch { flash('Tab no longer available'); }};
+      item.addEventListener('dragstart',e=>{dragTabId=t.id; e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(t.id));});
+      item.addEventListener('dragend',()=>{dragTabId=null;list.querySelectorAll('.tab-drop-target').forEach(x=>x.classList.remove('tab-drop-target'));refresh();});
+      tabResults.append(item);
+    }
+  } catch { if (token===searchSeq) tabResults.textContent='Could not list tabs'; }
+}
+tabSearch.addEventListener('input',()=>{clearTimeout(searchTimer); searchTimer=setTimeout(updateTabResults,120);});
+tabSearch.addEventListener('keydown',e=>{
+  e.stopPropagation();
+  if (e.key==='Enter') {e.preventDefault();tabResults.querySelector('button')?.click();}
+  if (e.key==='Escape'){tabSearch.value='';browseTabs=false;showTabs.setAttribute('aria-expanded','false');updateTabResults();tabSearch.blur();}
+});
+showTabs.onclick=()=>{browseTabs=!browseTabs;showTabs.setAttribute('aria-expanded',String(browseTabs));updateTabResults();};
+undoDelete.onclick=async()=>{
+  try { const r=await send({type:'undo',windowId});await refresh();flash(`Restored ${r.tabs} tabs${r.skipped ? ' · '+r.skipped+' skipped' : ''}`); }
+  catch(e){flash(e.message || 'Could not restore');}
+};
 
 // ---------- workspace menu (right-click / ⋯ / icon) ----------
 
@@ -282,6 +349,7 @@ function showSettings(on) {
   settingsView.hidden = !on;
   mainView.hidden = on;
   backupMsg.textContent = '';
+  if (!on) { passInput.value=''; clearPreview(); }
 }
 document.getElementById('gear').onclick = () => showSettings(settingsView.hidden);
 document.getElementById('back').onclick = () => showSettings(false);
@@ -297,38 +365,88 @@ unloadSel.addEventListener('keydown', e => e.stopPropagation());
 
 // ---------- backup ----------
 
+function backupMessage(text) { backupMsg.textContent = text; }
+function clearPreview() {
+  pendingImport = null; pendingEncrypted = null; importPreview.hidden = true; unlockImport.hidden = true;
+  document.getElementById('importChoices').replaceChildren();
+  document.getElementById('restoreSettings').checked=false;
+}
+function previewBackup(data) {
+  if (!data || data.app !== 'Workspaces Lite Fast' || !Array.isArray(data.workspaces) ||
+      data.workspaces.length>200 || data.workspaces.some(w=>!w || typeof w.name!=='string' || !Array.isArray(w.tabs)) ||
+      data.workspaces.reduce((n,w)=>n+w.tabs.length,0)>5000) throw Error('Invalid or oversized backup');
+  pendingImport=data; pendingEncrypted=null; unlockImport.hidden=true;
+  const choices=document.getElementById('importChoices');
+  choices.replaceChildren(...data.workspaces.map((w,i)=>{
+    const box=el('input',{type:'checkbox',checked:true,value:String(i)});
+    return el('label',{className:'checkrow'},box,el('span',{textContent:w.name+' · '+w.tabs.length+' tabs'}));
+  }));
+  importPreview.hidden=false;
+  backupMessage(data.format === 2 ? 'Select workspaces to add. Tabs with unavailable Containers or unsupported URLs will be skipped.' : 'Legacy backup: Container identities were not recorded; restored tabs use the default identity. Review before importing.');
+}
 document.getElementById('exportBtn').onclick = async () => {
-  const data = await send({ type: 'export' });
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const d = new Date();
-  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const a = el('a', { href: url, download: `workspaces-backup-${stamp}.json` });
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  const nT = data.workspaces.reduce((s, w) => s + w.tabs.length, 0);
-  backupMsg.textContent = `Saved ${data.workspaces.length} workspaces · ${nT} tabs.`;
+  try {
+    const data = await send({ type: 'export' });
+    const encrypted=document.getElementById('encryptBackup').checked;
+    const output=encrypted ? await WLFBackupCrypto.encrypt(data, passInput.value) : data;
+    passInput.value='';
+    const blob = new Blob([JSON.stringify(output,null,2)],{type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const stamp=new Date().toISOString().slice(0,10);
+    const a=el('a',{href:url,download:`workspaces-backup-${stamp}${encrypted?'-encrypted':''}.json`});
+    document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    backupMessage(`Saved ${data.workspaces.length} workspaces · ${data.workspaces.reduce((n,w)=>n+w.tabs.length,0)} tabs${encrypted?' · Encrypted':''}.`);
+  } catch(e) { backupMessage(e.message || 'Could not export'); }
 };
 
-// Firefox closes the toolbar popup when a file picker opens, so from the popup the import runs in a tab.
-document.getElementById('importBtn').onclick = async () => {
-  if (MODE === 'popup') {
-    await api.tabs.create({ url: api.runtime.getURL('popup.html#page') });
-    window.close();
-  } else fileInput.click();
+// Use a full tab for the Firefox file picker; toolbar popup otherwise closes.
+document.getElementById('importBtn').onclick=async()=>{
+  if (MODE==='popup'){await api.tabs.create({url:api.runtime.getURL('popup.html#page')});window.close();}
+  else fileInput.click();
 };
-fileInput.onchange = async () => {
-  const f = fileInput.files[0];
-  fileInput.value = '';
-  if (!f) return;
+fileInput.onchange=async()=>{
+  const f=fileInput.files[0];fileInput.value='';if(!f)return;
+  clearPreview();
   try {
-    const data = JSON.parse(await f.text());
-    const r = await send({ type: 'import', windowId, data });
-    backupMsg.textContent = `Imported ${r.added} workspaces · ${r.tabs} tabs (they load when you open them).`;
-    refresh();
-  } catch (e) {
-    backupMsg.textContent = 'That file is not a Workspaces backup.';
-  }
+    if(f.size>24*1024*1024)throw Error('Backup too large');
+    const data=JSON.parse(await f.text());
+    if(WLFBackupCrypto.isEncrypted(data)){pendingEncrypted=data;unlockImport.hidden=false;backupMessage('Enter the backup password, then Unlock backup.');}
+    else previewBackup(data);
+  }catch(e){backupMessage(e.message || 'Invalid backup');}
+};
+unlockImport.onclick=async()=>{
+  try {const data=await WLFBackupCrypto.decrypt(pendingEncrypted,passInput.value);passInput.value='';previewBackup(data);}
+  catch(e){passInput.value='';backupMessage(e.message || 'Could not unlock');}
+};
+document.getElementById('cancelImport').onclick=()=>{clearPreview();backupMessage('');};
+document.getElementById('restoreSelected').onclick=async e=>{
+  if(!pendingImport)return;
+  const selection=[...document.querySelectorAll('#importChoices input:checked')].map(x=>Number(x.value));
+  if(!selection.length){backupMessage('Select at least one workspace');return;}
+  e.currentTarget.disabled=true;
+  try{
+    const r=await send({type:'import',windowId,data:pendingImport,selection,restoreSettings:document.getElementById('restoreSettings').checked});
+    clearPreview();backupMessage(`Imported ${r.added} workspaces · ${r.tabs} tabs · ${r.skipped||0} skipped.`);refresh();
+  }catch(err){backupMessage(err.message || 'Could not import');}finally{document.getElementById('restoreSelected').disabled=false;}
+};
+autoBackup.onchange=async()=>{
+  try{await send({type:'setAutoBackup',enabled:autoBackup.checked});backupMessage(autoBackup.checked?'Local daily backups enabled.':'Automatic backups disabled. Existing copies remain.');}
+  catch(e){backupMessage(e.message || 'Could not change setting');refresh();}
+};
+document.getElementById('reviewLocal').onclick=async()=>{
+  try{
+    localBackups=await send({type:'getAutoBackups'});
+    localBackupList.replaceChildren(el('option',{value:'',textContent:'Choose a backup…'}),...localBackups.map((x,i)=>el('option',{value:String(i),textContent:new Date(x.exportedAt).toLocaleString()})));
+    localBackupList.hidden=!localBackups.length;backupMessage(localBackups.length?'Choose a local backup to preview.':'No automatic backups yet.');
+  }catch(e){backupMessage(e.message || 'Could not read backups');}
+};
+localBackupList.onchange=()=>{if(localBackupList.value!==''){try{previewBackup(localBackups[Number(localBackupList.value)]);}catch(e){backupMessage(e.message);}}};
+document.getElementById('clearLocal').onclick=async()=>{
+  // Explicit click confirmation without a popup-modal that closes Firefox's panel.
+  const b=document.getElementById('clearLocal');
+  if(b.dataset.confirm!=='yes'){b.dataset.confirm='yes';b.textContent='Confirm clear';setTimeout(()=>{b.dataset.confirm='';b.textContent='Clear';},5000);return;}
+  await send({type:'clearAutoBackups'});b.dataset.confirm='';b.textContent='Clear';localBackups=[];localBackupList.hidden=true;clearPreview();backupMessage('Local backup copies removed.');
 };
 
 // ---------- actions ----------
@@ -341,7 +459,8 @@ async function switchTo(wsId) {
 function startRename(wsId) { confirming = null; editing = wsId; render(); }
 
 async function duplicate(wsId) {
-  await send({ type: 'duplicate', windowId, wsId });
+  const r = await send({ type: 'duplicate', windowId, wsId });
+  if (r?.skipped) flash(r.skipped+' tab(s) skipped; originals unchanged');
   sel = Math.min(sel + 1, state.workspaces.length);
   refresh();
 }
@@ -370,21 +489,24 @@ function flash(text) {
 function ask(wsId, kind) {
   if (kind === 'delete' && state.workspaces.length <= 1) return;
   editing = null;
-  if (!(state.totals[wsId] || 0)) { confirming = { id: wsId, kind }; return doConfirm(); }
-  confirming = { id: wsId, kind }; render();
+  confirming = { id: wsId, kind, expectedCount:state.totals[wsId] || 0 };
+  if (!confirming.expectedCount) return doConfirm();
+  render();
 }
 
 async function doConfirm() {
   const c = confirming; confirming = null;
   if (!c) return;
-  await send({ type: c.kind === 'delete' ? 'delete' : 'closeTabs', wsId: c.id });
+  try { await send({ type: c.kind === 'delete' ? 'delete' : 'closeTabs', wsId: c.id, expectedCount:c.expectedCount }); }
+  catch { flash('Tabs changed or operation failed; review and try again'); }
   refresh(c.kind !== 'delete');
 }
 
 // Copies the visible tabs into a new workspace; you stay where you are.
 async function createFromVisible() {
   if (!state.visible) return;
-  await send({ type: 'create', windowId, name: newInput.value, fromVisible: true });
+  const r=await send({ type: 'create', windowId, name: newInput.value, fromVisible: true });
+  if(r?.skipped)flash(r.skipped+' tab(s) skipped; originals unchanged');
   newInput.value = '';
   refresh();
 }
@@ -404,7 +526,7 @@ newInput.addEventListener('keydown', async e => {
 // ---------- keyboard ----------
 
 document.addEventListener('keydown', async e => {
-  if (!state || editing) return;
+  if (!state || editing || ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
   if (!settingsView.hidden) { if (e.key === 'Escape') { showSettings(false); e.preventDefault(); } return; }
   if (!ctx.hidden) {
     const items = [...ctx.querySelectorAll('.item:not(:disabled)')];
@@ -444,7 +566,7 @@ document.addEventListener('keydown', async e => {
 
 if (MODE !== 'popup') {
   let t = null;
-  const later = () => { clearTimeout(t); t = setTimeout(() => { if (!editing && ctx.hidden && !confirming && dragFrom == null) refresh(); }, 150); };
+  const later = () => { clearTimeout(t); t = setTimeout(() => { if (!editing && ctx.hidden && !confirming && dragFrom == null && dragTabId == null) refresh(); }, 150); };
   api.storage.onChanged.addListener(later);
   api.tabs.onCreated.addListener(later);
   api.tabs.onRemoved.addListener(later);
