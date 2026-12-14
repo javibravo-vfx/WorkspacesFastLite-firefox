@@ -7,7 +7,11 @@
 
 ## Install
 
-Get it from **Firefox Add-ons** (addons.mozilla.org) — the listing is under review by Mozilla. Firefox keeps it updated automatically. Requires Firefox 142 or newer.
+<p align="center">
+  <a href="https://addons.mozilla.org/firefox/addon/workspaces-lite-fast/"><img src="assets/get-firefox.svg" width="178" alt="Get it for Firefox"></a>
+</p>
+
+Install it from **[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/workspaces-lite-fast/)**. Firefox keeps it updated automatically. Requires Firefox 142 or newer.
 
 The first time it hides tabs, Firefox asks what to do: choose **Keep Tabs Hidden**.
 
