@@ -52,13 +52,13 @@
     },
     "next-workspace": {
       "suggested_key": {
-        "default": "Alt+Shift+Right"
+        "default": "Ctrl+Alt+Right"
       },
       "description": "Next workspace"
     },
     "prev-workspace": {
       "suggested_key": {
-        "default": "Alt+Shift+Left"
+        "default": "Ctrl+Alt+Left"
       },
       "description": "Previous workspace"
     }

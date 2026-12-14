@@ -8,7 +8,7 @@ Tabs from other workspaces are **hidden, not closed**, so switching is instant w
 
 | | |
 |---|---|
-| **Alt+Shift+→ / Alt+Shift+←** | Next / previous workspace |
+| **Ctrl+Alt+→ / Ctrl+Alt+←** | Next / previous workspace |
 | **Alt+W** | Open the workspace list |
 | **Alt+Shift+W** | Show / hide the side panel |
 | **1–9** / **↑↓ + Enter** | Switch workspace (inside the list) |
