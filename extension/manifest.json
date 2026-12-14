@@ -5,7 +5,7 @@
   "version": "0.5.1",
   "description": "Tab workspaces: switch between sets of tabs instantly. Tabs from other workspaces are hidden, never closed.",
   "author": "Javi Bravo",
-  "homepage_url": "https://github.com/javibravo-vfx/WorkspacesFastLite-firefox",
+  "homepage_url": "https://github.com/javibravo-vfx/WorkspacesLiteFast-firefox",
   "icons": {
     "48": "icons/icon.svg",
     "96": "icons/icon.svg"
