@@ -54,7 +54,7 @@ jobs:
           name: Workspaces-Lite-Fast-${{ steps.v.outputs.version }}-unsigned
           path: dist/*.xpi
 
-      - name: Firmar con Mozilla y publicar release
+      - name: Publicar en addons.mozilla.org y crear release
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.v.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,12 +63,15 @@ jobs:
         run: |
           V=${{ steps.v.outputs.version }}
           if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
-            echo "::notice::Sin secrets de AMO: no se firma ni se publica release (queda el .xpi sin firmar como artifact)."
+            echo "::notice::Sin secrets de AMO: no se publica (queda el .xpi sin firmar como artifact)."
             exit 0
           fi
-          npx --yes web-ext@10.9.0 sign -s extension -a signed --channel unlisted \
+          # Canal listed: la versión se manda a la tienda pública. Mozilla la revisa; cuando la aprueba,
+          # aparece en addons.mozilla.org y les llega sola a quienes la tengan instalada.
+          # amo-metadata.json completa la ficha (resumen, descripción, categoría, licencia) la primera vez.
+          npx --yes web-ext@10.9.0 sign -s extension -a signed --channel listed \
+            --amo-metadata amo-metadata.json --approval-timeout 0 \
             --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
-          mv signed/*.xpi "signed/Workspaces-Lite-Fast-$V.xpi"
-          gh release create "v$V" "signed/Workspaces-Lite-Fast-$V.xpi" \
+          gh release create "v$V" \
             --title "Workspaces Lite Fast $V" \
-            --notes "Instalar: arrastrá el .xpi a Firefox (firmado por Mozilla)."
+            --notes "Submitted to Firefox Add-ons (addons.mozilla.org). Once Mozilla approves it, install or update it from there. Firefox updates it automatically."

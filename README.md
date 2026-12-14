@@ -4,6 +4,8 @@ Tab workspaces for Firefox. Just that: switch between sets of tabs instantly.
 
 Tabs from other workspaces are **hidden, not closed**, so switching is instant while pages are still loaded. No cloud service or runtime dependencies.
 
+![Workspaces side panel](docs/screenshots/store-sidebar.png)
+
 ## Usage
 
 | | |
@@ -45,7 +47,7 @@ The delay is set in ⚙ (settings): right away, 5, 10 (default), 30 or 60 minute
 
 ## Install
 
-Download the `.xpi` from [Releases](../../releases) and drag it onto Firefox (Firefox 142+).
+Install it from **Firefox Add-ons** (addons.mozilla.org) once Mozilla approves the listing; Firefox then keeps it updated automatically. Firefox 142+.
 
 To try an unsigned build: `about:debugging` → This Firefox → Load Temporary Add-on… (removed when Firefox closes).
 
@@ -62,6 +64,10 @@ npx web-ext lint -s extension
 npx web-ext run -s extension      # opens Firefox with the extension loaded
 ```
 
-Every push to `main` runs tests + lint and builds the `.xpi`. If the version in `extension/manifest.json` has no release yet and the repo has the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (addons.mozilla.org API keys), GitHub Actions gets it signed by Mozilla (unlisted channel, not listed in the store) and publishes the release.
+Every push to `main` runs tests + lint and builds the `.xpi`. If the version in `extension/manifest.json` has no GitHub release yet and the repo has the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (addons.mozilla.org API keys), GitHub Actions submits it to the public listing on addons.mozilla.org (`amo-metadata.json` holds the listing text) and creates the GitHub release. Store screenshots and listing notes: [docs/amo-listing.md](docs/amo-listing.md).
 
 The Brave port is an investigation, not a supported build. See [Brave feasibility](docs/brave-feasibility.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
