@@ -204,7 +204,14 @@ li.drop-after { box-shadow: inset 0 -2px 0 var(--gold); }
 
 /* Tab search and recovery tools: same compact visual language as the workspace list. */
 .tools-row { display:flex; gap:6px; align-items:center; padding:6px 8px; }
-.tools-row input { flex:1; min-width:0; width:0; padding:6px 8px; }
+.tools-row input, #backupPassword {
+  flex:1; min-width:0; width:0; height:32px; padding:0 10px;
+  background:#101215; color:var(--text); border:1px solid var(--line); border-radius:8px;
+  font:inherit; font-size:12.5px; outline:none;
+}
+.tools-row input::placeholder, #backupPassword::placeholder { color:var(--faint); }
+.tools-row input:focus, #backupPassword:focus { border-color:var(--gold); }
+.tools-row .secondary.small { height:32px; }
 .tools-row .secondary { white-space:nowrap; }
 .tab-results { max-height:210px; overflow-y:auto; padding:2px 8px 6px; }
 .tab-result { display:flex; flex-direction:column; text-align:left; width:100%; min-width:0; padding:6px 8px; border:0; border-left:3px solid var(--c); border-radius:4px; background:transparent; color:inherit; cursor:pointer; }
@@ -214,7 +221,7 @@ li.drop-after { box-shadow: inset 0 -2px 0 var(--gold); }
 .tab-result[draggable=true] { cursor:grab; }
 li.tab-drop-target { outline:2px solid var(--c); outline-offset:-2px; }
 .checkrow { display:flex; align-items:center; gap:6px; font-size:12px; }
-#backupPassword { width:100%; min-width:0; padding:6px 8px; box-sizing:border-box; }
+#backupPassword { width:100%; flex:none; }
 #importPreview { padding:8px; border:1px solid rgba(127,127,127,.35); border-radius:6px; }
 #importChoices { max-height:180px; overflow:auto; display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
 #importChoices label { overflow-wrap:anywhere; }

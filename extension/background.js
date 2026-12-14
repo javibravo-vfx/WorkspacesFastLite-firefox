@@ -257,7 +257,7 @@ function drawIcon(color, icon, size) {
   const g = c.getContext('2d');
   const box = size * 1.14;            // la grilla de 24 tiene aire alrededor: se agranda para llenar el botón
   const off = (size - box) / 2;
-  globalThis.wsIconDraw(g, icon, off, off, box, color, 2.3);
+  globalThis.wsIconDraw(g, icon, off, off, box, color, 1.9);
   return g.getImageData(0, 0, size, size);
 }
 // ICON-DRAW-END

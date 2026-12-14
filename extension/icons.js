@@ -1,5 +1,5 @@
 // Workspaces Lite Fast — workspace icons.
-// Original line icons on a 24×24 grid, drawn with a round 2px stroke.
+// Original line icons on a 24×24 grid, drawn with a thin round stroke (1.6 in the UI).
 // Used by the popup (inline SVG) and by the background (toolbar icon via Path2D).
 // "." entries are dots (drawn as filled circles).
 
@@ -37,14 +37,14 @@ globalThis.WS_ICONS = {
 globalThis.WS_ICON_ORDER = Object.keys(globalThis.WS_ICONS);
 
 // Inline SVG markup (popup). Only fixed, trusted path strings from the table above.
-globalThis.wsIconSvg = function (name, size = 16, color = 'currentColor') {
+globalThis.wsIconSvg = function (name, size = 16, color = 'currentColor', stroke = 1.6) {
   const parts = globalThis.WS_ICONS[name] || globalThis.WS_ICONS.folder;
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', size); svg.setAttribute('height', size);
   svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', color);
-  svg.setAttribute('stroke-width', '2'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('stroke-width', String(stroke)); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
   for (const d of parts) {
     if (d[0] === '.') {
       const [x, y] = d.slice(1).split(' ').map(Number);
