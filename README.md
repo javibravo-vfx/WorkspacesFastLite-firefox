@@ -71,3 +71,11 @@ The Brave port is an investigation, not a supported build. See [Brave feasibilit
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+---
+
+<p align="center">If this keeps your tabs in order and you'd like to support the project, buy me a coffee! ☕</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/R6R51FQ52H"><img src="assets/kofi-support.svg" width="212" alt="Support me on Ko-fi"></a>
+</p>
